@@ -1,0 +1,253 @@
+'use strict';
+// Receptor de Cast del prototipo: muestra el video que el teléfono ya compuso (cámara + juego) y le llega por WebRTC.
+// Protocolo en README.md. Con ?dev el transporte es el relevo local (dev/relevo.mjs) en lugar del canal de Cast.
+// Sin `?.` ni `??`: los Chromecast viejos traen un Chrome antiguo.
+(function () {
+  var ESPACIO = 'urn:x-cast:com.jzkstudios.camaracast';
+  var VERSION = 1;
+  var CAF = 'https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js';
+  var DEV = /[?&]dev\b/.test(location.search);
+  var VISTOS_POR_SEGUNDO = { canal: 10, senal: 5 };
+
+  var video = document.getElementById('video');
+  var aviso = document.getElementById('aviso');
+  var datos = document.getElementById('datos');
+  var lienzo = document.createElement('canvas');
+  var pincel = lienzo.getContext('2d', { willReadFrequently: true });
+
+  var transporte = null;
+  var pc = null;
+  var canal = null;
+  var barras = null;
+  var candidatosEnEspera = [];
+  var descripcionPuesta = false;
+  var ultimaSeq = -1;
+  var ultimoVisto = 0;
+  var previo = null;
+  var ultimoEstado = '';
+  var ultimaLatencia = '';
+
+  function canalAbierto() { return canal !== null && canal.readyState === 'open'; }
+
+  /** Lo que no es negociación va por el canal de datos si abrió; si no, por la señalización. */
+  function enviarControl(m) {
+    if (canalAbierto()) canal.send(JSON.stringify(m));
+    else transporte.enviar(m);
+  }
+
+  function pintarDatos() { datos.textContent = [ultimoEstado, ultimaLatencia].filter(Boolean).join('\n'); }
+
+  function cerrar() {
+    if (canal) { canal.onmessage = null; canal = null; }
+    if (pc) { pc.close(); pc = null; }
+    candidatosEnEspera = [];
+    descripcionPuesta = false;
+    previo = null;
+    ultimaSeq = -1;
+    video.srcObject = null;
+    aviso.style.display = 'flex';
+    ultimoEstado = '';
+    ultimaLatencia = '';
+    pintarDatos();
+  }
+
+  /** Lee el número de cuadro pintado arriba a la izquierda: [blanco][negro][bits, el más alto primero][paridad]. */
+  function leerSeq() {
+    if (!barras || !video.videoWidth) return null;
+    var n = barras.bits + 3;
+    var lado = barras.celda * video.videoWidth / barras.ancho;
+    lienzo.width = n;
+    lienzo.height = 1;
+    // La mitad central de la franja, reducida a un píxel por celda: el navegador promedia cada celda.
+    pincel.drawImage(video, 0, lado * 0.25, lado * n, lado * 0.5, 0, 0, n, 1);
+    var px = pincel.getImageData(0, 0, n, 1).data;
+    function luz(i) { return px[i * 4] + px[i * 4 + 1] + px[i * 4 + 2]; }
+    var blanco = luz(0);
+    var negro = luz(1);
+    if (blanco - negro < 300) return null;
+    var umbral = (blanco + negro) / 2;
+    var seq = 0;
+    var paridad = 0;
+    for (var i = 0; i < barras.bits; i++) {
+      var bit = luz(2 + i) > umbral ? 1 : 0;
+      seq = seq * 2 + bit;
+      paridad ^= bit;
+    }
+    return (luz(2 + barras.bits) > umbral ? 1 : 0) === paridad ? seq : null;
+  }
+
+  function alCuadro(_ahora, meta) {
+    programarCuadro();
+    if (!pc || !barras) return;
+    var t = performance.now();
+    var tope = canalAbierto() ? VISTOS_POR_SEGUNDO.canal : VISTOS_POR_SEGUNDO.senal;
+    if (t - ultimoVisto < 1000 / tope) return;
+    var seq = leerSeq();
+    if (seq === null || seq === ultimaSeq) return;
+    ultimaSeq = seq;
+    ultimoVisto = t;
+    // `falta`: lo que aún tarda este cuadro en salir en pantalla, según el navegador.
+    var falta = meta && meta.expectedDisplayTime ? Math.max(0, meta.expectedDisplayTime - t) : 0;
+    enviarControl({ t: 'visto', seq: seq, falta: Math.round(falta * 10) / 10 });
+  }
+
+  function programarCuadro() {
+    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(alCuadro);
+    else requestAnimationFrame(function (t) { alCuadro(t, null); });
+  }
+
+  function alControl(m) {
+    if (m.t === 'ping') enviarControl({ t: 'pong', n: m.n });
+    else if (m.t === 'lat') {
+      ultimaLatencia = 'latencia p50 ' + m.p50 + ' ms  p95 ' + m.p95 + ' ms  (n=' + m.n + ', ' + m.via + ')';
+      pintarDatos();
+    }
+  }
+
+  async function atenderOferta(sdp) {
+    cerrar();
+    var mia = new RTCPeerConnection({ iceServers: [] });
+    pc = mia;
+    mia.ontrack = function (e) {
+      // Sin colchón: se prefiere perder un cuadro a retrasarlos todos.
+      if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0;
+      if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0;
+      video.srcObject = e.streams[0] || new MediaStream([e.track]);
+      aviso.style.display = 'none';
+      var arranque = video.play();
+      if (arranque) arranque.catch(function (err) { transporte.enviar({ t: 'error', m: 'play: ' + err }); });
+    };
+    mia.ondatachannel = function (e) {
+      canal = e.channel;
+      canal.onmessage = function (msg) { alControl(JSON.parse(msg.data)); };
+    };
+    mia.onicecandidate = function (e) { if (e.candidate) transporte.enviar({ t: 'ice', c: e.candidate.toJSON() }); };
+    mia.onconnectionstatechange = function () {
+      if (pc === mia) transporte.enviar({ t: 'conexion', estado: mia.connectionState });
+    };
+    await mia.setRemoteDescription({ type: 'offer', sdp: sdp });
+    if (pc !== mia) return;
+    descripcionPuesta = true;
+    var enEspera = candidatosEnEspera;
+    candidatosEnEspera = [];
+    enEspera.forEach(agregarCandidato);
+    var respuesta = await mia.createAnswer();
+    await mia.setLocalDescription(respuesta);
+    if (pc === mia) transporte.enviar({ t: 'respuesta', sdp: mia.localDescription.sdp });
+  }
+
+  function agregarCandidato(c) {
+    pc.addIceCandidate(c).catch(function (err) { transporte.enviar({ t: 'error', m: 'ice: ' + err }); });
+  }
+
+  function alMensaje(m) {
+    if (m.t === 'hola') {
+      cerrar();
+      barras = m.barras || null;
+      transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback });
+    } else if (m.t === 'oferta') {
+      atenderOferta(m.sdp).catch(function (err) { transporte.enviar({ t: 'error', m: 'oferta: ' + err }); });
+    } else if (m.t === 'ice') {
+      if (pc && descripcionPuesta) agregarCandidato(m.c);
+      else candidatosEnEspera.push(m.c);
+    } else if (m.t === 'ping') {
+      transporte.enviar({ t: 'pong', n: m.n });
+    } else if (m.t === 'lat') {
+      alControl(m);
+    } else if (m.t === 'adios') {
+      cerrar();
+    }
+  }
+
+  /** Cada 2 s le cuenta al teléfono cómo va la recepción (promedios del intervalo, no acumulados). */
+  async function informar() {
+    if (!pc) return;
+    var mia = pc;
+    var informe = await mia.getStats();
+    if (pc !== mia) return;
+    var v = null;
+    informe.forEach(function (r) { if (r.type === 'inbound-rtp' && r.kind === 'video') v = r; });
+    if (!v) return;
+    var codec = v.codecId && informe.get(v.codecId);
+    function media(total, cuenta) {
+      if (!previo || v[cuenta] === previo[cuenta]) return 0;
+      return Math.round((v[total] - previo[total]) / (v[cuenta] - previo[cuenta]) * 10000) / 10;
+    }
+    var m = {
+      t: 'estado',
+      fps: v.framesPerSecond || 0,
+      w: v.frameWidth || 0,
+      h: v.frameHeight || 0,
+      bufferMs: media('jitterBufferDelay', 'jitterBufferEmittedCount'),
+      decodMs: media('totalDecodeTime', 'framesDecoded'),
+      perdidos: v.packetsLost || 0,
+      descartados: v.framesDropped || 0,
+      codec: codec ? codec.mimeType : '',
+      decod: v.decoderImplementation || '',
+      canal: canalAbierto()
+    };
+    previo = v;
+    ultimoEstado = m.w + 'x' + m.h + '  ' + m.fps + ' fps  ' + m.codec + '  colchón ' + m.bufferMs + ' ms  decod ' + m.decodMs + ' ms';
+    pintarDatos();
+    enviarControl(m);
+  }
+
+  function cargarGuion(src) {
+    return new Promise(function (bien, mal) {
+      var s = document.createElement('script');
+      s.src = src;
+      s.onload = bien;
+      s.onerror = function () { mal(new Error('no cargó ' + src)); };
+      document.head.appendChild(s);
+    });
+  }
+
+  async function transporteCast() {
+    await cargarGuion(CAF);
+    var marco = cast.framework;
+    var ctx = marco.CastReceiverContext.getInstance();
+    var emisor = null;
+    var opciones = new marco.CastReceiverOptions();
+    opciones.customNamespaces = {};
+    opciones.customNamespaces[ESPACIO] = marco.system.MessageType.STRING;
+    // No hay reproductor de Cast en marcha: sin esto el receptor se cerraría solo a los 5 min.
+    opciones.disableIdleTimeout = true;
+    opciones.skipPlayersLoad = true;
+    // start() antes que el oyente: al revés el marco da el espacio por JSON y rechaza el tipo STRING.
+    ctx.start(opciones);
+    ctx.addCustomMessageListener(ESPACIO, function (e) {
+      emisor = e.senderId;
+      alMensaje(JSON.parse(e.data));
+    });
+    // Sin teléfonos conectados la tele vuelve a su pantalla.
+    ctx.addEventListener(marco.system.EventType.SENDER_DISCONNECTED, function () {
+      if (ctx.getSenders().length === 0) window.close();
+    });
+    return { enviar: function (m) { if (emisor) ctx.sendCustomMessage(ESPACIO, emisor, JSON.stringify(m)); } };
+  }
+
+  function transporteDev() {
+    var cola = Promise.resolve();
+    (async function escuchar() {
+      for (;;) {
+        try {
+          var r = await fetch('/recibir?soy=tv');
+          (await r.json()).forEach(alMensaje);
+        } catch (e) {
+          await new Promise(function (ok) { setTimeout(ok, 500); });
+        }
+      }
+    })();
+    // En fila: dos POST sueltos pueden llegar al revés.
+    return { enviar: function (m) {
+      cola = cola.then(function () { return fetch('/enviar?para=tel', { method: 'POST', body: JSON.stringify(m) }); })
+        .catch(function () {});
+    } };
+  }
+
+  (async function () {
+    transporte = DEV ? transporteDev() : await transporteCast();
+    programarCuadro();
+    setInterval(function () { informar().catch(function () {}); }, 2000);
+  })().catch(function (err) { aviso.textContent = 'Error: ' + err.message; });
+})();

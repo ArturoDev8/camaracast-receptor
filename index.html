@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>CámaraCast</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: sans-serif; color: #fff; }
+  #video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  #aviso { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 4vw; }
+  #datos { position: absolute; right: 1vw; bottom: 1vw; font: 1.5vw monospace; background: rgba(0, 0, 0, .55); padding: .4vw .8vw; white-space: pre; }
+</style>
+</head>
+<body>
+<video id="video" autoplay muted playsinline></video>
+<div id="aviso">Esperando al teléfono…</div>
+<div id="datos"></div>
+<script src="receptor.js?v=1"></script>
+</body>
+</html>
