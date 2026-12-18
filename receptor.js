@@ -27,6 +27,117 @@
   var ultimoEstado = '';
   var ultimaLatencia = '';
 
+  // --- Sonido: efectos y música que pide el teléfono (`son`, `musica`); la tele cuenta si puede sonar (`audio`). ---
+  var MUSICA_GANANCIA = 0.35;
+  var RAMPA_S = 0.15;
+  var audio = {
+    ctx: null, efectos: {}, musicas: {}, cargados: 0, total: 0, sonados: {},
+    musica: null, fuente: null, ganancia: null, sesion: false
+  };
+
+  function exponerAudio() {
+    if (!DEV) return;
+    window.audio = {
+      estado: audio.ctx ? audio.ctx.state : 'sin-audio', cargados: audio.cargados, total: audio.total,
+      sonados: audio.sonados, musica: audio.musica
+    };
+  }
+
+  /** Solo con sesión abierta: antes del `hola` no hay a quién contarlo. */
+  function informarAudio() {
+    exponerAudio();
+    if (!audio.sesion) return;
+    var estado = audio.ctx ? audio.ctx.state : 'sin-audio';
+    enviarControl({
+      t: 'audio', ok: estado === 'running' && audio.total > 0 && audio.cargados === audio.total,
+      estado: estado, cargados: audio.cargados, total: audio.total
+    });
+  }
+
+  function decodificar(datos) {
+    return new Promise(function (bien, mal) {
+      // La forma con callbacks: los Chrome viejos de los Chromecast no devuelven promesa.
+      var p = audio.ctx.decodeAudioData(datos, bien, mal);
+      if (p && p.catch) p.catch(function () {});
+    });
+  }
+
+  function cargarAudio() {
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) { exponerAudio(); return; }
+    audio.ctx = new Ctx();
+    audio.ctx.onstatechange = informarAudio;
+    fetch('sonidos/lista.json').then(function (r) { return r.json(); }).then(function (lista) {
+      var pedidos = lista.efectos.map(function (id) { return [audio.efectos, id, 'son_' + id]; })
+        .concat(lista.musicas.map(function (id) { return [audio.musicas, id, 'mus_' + id]; }));
+      audio.total = pedidos.length;
+      exponerAudio();
+      pedidos.forEach(function (p) {
+        fetch('sonidos/' + p[2] + '.ogg')
+          .then(function (r) { return r.arrayBuffer(); })
+          .then(decodificar)
+          .then(function (bufer) {
+            p[0][p[1]] = bufer;
+            audio.cargados++;
+            if (p[0] === audio.musicas && p[1] === audio.musica) arrancarMusica();
+            if (audio.cargados === audio.total) informarAudio();
+            else exponerAudio();
+          })
+          .catch(function () {});
+      });
+    }).catch(function () {});
+  }
+
+  function sonar(id) {
+    var bufer = audio.ctx && audio.efectos.hasOwnProperty(id) ? audio.efectos[id] : null;
+    if (!bufer) return;
+    var fuente = audio.ctx.createBufferSource();
+    fuente.buffer = bufer;
+    fuente.connect(audio.ctx.destination);
+    fuente.start(0);
+    audio.sonados[id] = (audio.sonados[id] || 0) + 1;
+    exponerAudio();
+  }
+
+  function detenerMusica() {
+    if (!audio.fuente) return;
+    var t = audio.ctx.currentTime;
+    var g = audio.ganancia.gain;
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(0, t + RAMPA_S);
+    audio.fuente.stop(t + RAMPA_S);
+    audio.fuente = null;
+    audio.ganancia = null;
+  }
+
+  function arrancarMusica() {
+    var bufer = audio.musica !== null && audio.musicas.hasOwnProperty(audio.musica) ? audio.musicas[audio.musica] : null;
+    if (!bufer || audio.fuente) return;
+    var t = audio.ctx.currentTime;
+    audio.ganancia = audio.ctx.createGain();
+    audio.ganancia.gain.setValueAtTime(0, t);
+    audio.ganancia.gain.linearRampToValueAtTime(MUSICA_GANANCIA, t + RAMPA_S);
+    audio.ganancia.connect(audio.ctx.destination);
+    audio.fuente = audio.ctx.createBufferSource();
+    audio.fuente.buffer = bufer;
+    audio.fuente.loop = true;
+    audio.fuente.connect(audio.ganancia);
+    audio.fuente.start(t);
+  }
+
+  /** La misma música que ya suena no se reinicia; `null` calla. */
+  function ponerMusica(id) {
+    if (id === undefined) id = null;
+    if (id === audio.musica) return;
+    audio.musica = id;
+    if (audio.ctx) {
+      detenerMusica();
+      arrancarMusica();
+    }
+    exponerAudio();
+  }
+
   function canalAbierto() { return canal !== null && canal.readyState === 'open'; }
 
   /** Lo que no es negociación va por el canal de datos si abrió; si no, por la señalización. */
@@ -101,7 +212,8 @@
     else if (m.t === 'lat') {
       ultimaLatencia = 'latencia p50 ' + m.p50 + ' ms  p95 ' + m.p95 + ' ms  (n=' + m.n + ', ' + m.via + ')';
       pintarDatos();
-    }
+    } else if (m.t === 'son') sonar(m.id);
+    else if (m.t === 'musica') ponerMusica(m.id);
   }
 
   async function atenderOferta(sdp) {
@@ -154,8 +266,17 @@
   function alMensaje(m) {
     if (m.t === 'hola') {
       cerrar();
+      ponerMusica(null);
       barras = m.barras || null;
       transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback, codecs: codecsDeVideo() });
+      audio.sesion = true;
+      informarAudio();
+      if (audio.ctx && audio.ctx.state !== 'running') {
+        var reanudar = audio.ctx.resume();
+        if (reanudar) reanudar.then(informarAudio, informarAudio);
+      }
+    } else if (m.t === 'son' || m.t === 'musica') {
+      alControl(m);
     } else if (m.t === 'oferta') {
       atenderOferta(m.sdp).catch(function (err) { transporte.enviar({ t: 'error', m: 'oferta: ' + err }); });
     } else if (m.t === 'ice') {
@@ -167,6 +288,8 @@
       alControl(m);
     } else if (m.t === 'adios') {
       cerrar();
+      ponerMusica(null);
+      audio.sesion = false;
     }
   }
 
@@ -257,6 +380,7 @@
   }
 
   (async function () {
+    cargarAudio();
     transporte = DEV ? transporteDev() : await transporteCast();
     programarCuadro();
     setInterval(function () { informar().catch(function () {}); }, 2000);
