@@ -216,7 +216,9 @@
     else if (m.t === 'musica') ponerMusica(m.id);
   }
 
-  async function atenderOferta(sdp) {
+  // `of`: número de la oferta del teléfono; se repite en lo que contesta esta conexión para que el teléfono descarte lo
+  // de una conexión vieja. Sin número (teléfono anterior) no se manda nada nuevo.
+  async function atenderOferta(sdp, of) {
     cerrar();
     var mia = new RTCPeerConnection({ iceServers: [] });
     pc = mia;
@@ -233,9 +235,9 @@
       canal = e.channel;
       canal.onmessage = function (msg) { alControl(JSON.parse(msg.data)); };
     };
-    mia.onicecandidate = function (e) { if (e.candidate) transporte.enviar({ t: 'ice', c: e.candidate.toJSON() }); };
+    mia.onicecandidate = function (e) { if (e.candidate) transporte.enviar({ t: 'ice', c: e.candidate.toJSON(), of: of }); };
     mia.onconnectionstatechange = function () {
-      if (pc === mia) transporte.enviar({ t: 'conexion', estado: mia.connectionState });
+      if (pc === mia) transporte.enviar({ t: 'conexion', estado: mia.connectionState, of: of });
     };
     await mia.setRemoteDescription({ type: 'offer', sdp: sdp });
     if (pc !== mia) return;
@@ -245,7 +247,7 @@
     enEspera.forEach(agregarCandidato);
     var respuesta = await mia.createAnswer();
     await mia.setLocalDescription(respuesta);
-    if (pc === mia) transporte.enviar({ t: 'respuesta', sdp: mia.localDescription.sdp });
+    if (pc === mia) transporte.enviar({ t: 'respuesta', sdp: mia.localDescription.sdp, of: of });
   }
 
   function agregarCandidato(c) {
@@ -278,7 +280,7 @@
     } else if (m.t === 'son' || m.t === 'musica') {
       alControl(m);
     } else if (m.t === 'oferta') {
-      atenderOferta(m.sdp).catch(function (err) { transporte.enviar({ t: 'error', m: 'oferta: ' + err }); });
+      atenderOferta(m.sdp, m.of).catch(function (err) { transporte.enviar({ t: 'error', m: 'oferta: ' + err }); });
     } else if (m.t === 'ice') {
       if (pc && descripcionPuesta) agregarCandidato(m.c);
       else candidatosEnEspera.push(m.c);
