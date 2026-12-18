@@ -140,11 +140,22 @@
     pc.addIceCandidate(c).catch(function (err) { transporte.enviar({ t: 'error', m: 'ice: ' + err }); });
   }
 
+  /** Lo que esta tele sabe recibir por WebRTC: el teléfono lo deja en su registro. */
+  function codecsDeVideo() {
+    try {
+      return RTCRtpReceiver.getCapabilities('video').codecs
+        .filter(function (c) { return !/rtx|red|ulpfec|flexfec/.test(c.mimeType); })
+        .map(function (c) { return c.mimeType.replace('video/', '') + (c.sdpFmtpLine ? ' ' + c.sdpFmtpLine : ''); });
+    } catch (e) {
+      return ['error: ' + e];
+    }
+  }
+
   function alMensaje(m) {
     if (m.t === 'hola') {
       cerrar();
       barras = m.barras || null;
-      transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback });
+      transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback, codecs: codecsDeVideo() });
     } else if (m.t === 'oferta') {
       atenderOferta(m.sdp).catch(function (err) { transporte.enviar({ t: 'error', m: 'oferta: ' + err }); });
     } else if (m.t === 'ice') {
