@@ -28,7 +28,7 @@
     textos: function (idioma) { return TEXTOS[idioma] || TEXTOS.es; },
 
     /**
-     * `e`: `error` (string o null), `hola` (hubo `hola` y no `adios`), `video` (hay pista y se reproduce), `conexion`
+     * `e`: `error` (string o null), `hola` (hubo `hola` y no `adios`), `video` (la conexión ya presentó un cuadro), `conexion`
      * (`connectionState` o null), `motivo` (lo de `Vigia.motivo`; no nulo = se perdió al teléfono) y `tapado` (el
      * teléfono pidió la sala encima del video). Devuelve 'error' | 'reconectando' | 'video' | 'conectando' | 'espera'.
      */
@@ -51,7 +51,7 @@
     /**
      * Estado de la sala antes de cualquier mensaje. `error`/`fijo`: `{clave, texto}` (clave de TEXTOS); `fijo` no lo
      * borra ningún `hola` (tele sin WebRTC). `gen`: generación de la conexión; sube en cada `cerrar`, y los sucesos de
-     * una conexión (`conexion`, `pista`, `falloPlay`) traen la suya para descartar los que llegan tarde de una vieja.
+     * una conexión (`conexion`, `cuadro`, `falloPlay`) traen la suya para descartar los que llegan tarde de una vieja.
      */
     inicial: function (navegador, idiomaUrl) {
       return {
@@ -82,7 +82,8 @@
         n.conexion = null;
       } else if (m.t === 'conexion') {
         if (vigente) n.conexion = m.estado;
-      } else if (m.t === 'pista') {
+      } else if (m.t === 'cuadro') {
+        // Solo un cuadro presentado es video: la pista (`ontrack`) llega al aplicar la oferta, aunque nunca conecte.
         if (vigente) n.video = true;
       } else if (m.t === 'falloPlay') {
         // AbortError: otra carga (oferta u `hola` nuevos) interrumpió ese play(); no es un fallo de la tele.

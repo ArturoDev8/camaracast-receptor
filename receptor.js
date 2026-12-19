@@ -36,13 +36,16 @@
   // --- Sonido: efectos y música que pide el teléfono (`son`, `musica`); la tele cuenta si puede sonar (`audio`). ---
   var MUSICA_GANANCIA = 0.35;
   var RAMPA_S = 0.15;
-  // `callada`: la tele perdió al teléfono (vigia.js) y no suena aunque haya música pedida; `motivo` dice por qué.
   var audio = {
     ctx: null, efectos: {}, musicas: {}, cargados: 0, total: 0, sonados: {},
-    musica: null, fuente: null, ganancia: null, sesion: false, enCurso: [], callada: false, motivo: null
+    musica: null, fuente: null, ganancia: null, sesion: false, enCurso: []
   };
-  // Lo que vigia.js necesita y no está en `pc`/`canal`.
-  var vigia = { desconectadoDesde: null, ultimoLatido: 0, emisorFuera: false };
+  // Lo que vigia.js necesita y no está en `pc`/`canal`/`sala`. `ofertaDesde`: cuándo se tomó la oferta de `pc`.
+  var vigia = { desconectadoDesde: null, ultimoLatido: 0, emisorFuera: false, ofertaDesde: null };
+  // `of` de la oferta de `pc`, para lo que la tele cuenta de esa conexión fuera de sus eventos.
+  var ofDePc;
+  /** La tele perdió al teléfono (vigia.js) y no suena aunque haya música pedida; el motivo vive solo en `sala`. */
+  function callada() { return sala.motivo !== null; }
   var VIGILAR_CADA_MS = 250;
   /** Reloj monótono del vigía: un salto del reloj de la tele (NTP) no debe callarla en falso. */
   function ahora() {
@@ -53,8 +56,8 @@
     if (!DEV) return;
     window.audio = {
       estado: audio.ctx ? audio.ctx.state : 'sin-audio', cargados: audio.cargados, total: audio.total,
-      sonados: audio.sonados, musica: audio.musica, suena: audio.fuente !== null, callada: audio.callada,
-      motivo: audio.motivo
+      sonados: audio.sonados, musica: audio.musica, suena: audio.fuente !== null, callada: callada(),
+      motivo: sala.motivo
     };
   }
 
@@ -64,7 +67,7 @@
     if (!audio.sesion) return;
     var estado = audio.ctx ? audio.ctx.state : 'sin-audio';
     enviarControl({
-      t: 'audio', ok: estado === 'running' && audio.total > 0 && audio.cargados === audio.total && !audio.callada,
+      t: 'audio', ok: estado === 'running' && audio.total > 0 && audio.cargados === audio.total && !callada(),
       estado: estado, cargados: audio.cargados, total: audio.total
     });
   }
@@ -79,17 +82,23 @@
    * Calla la música y los efectos en curso si se perdió al teléfono (y le dice `audio` con `ok: false` por si aún lo
    * oye). Solo el `hola` (o `adios`) la deja sonar otra vez: el teléfono cortado ya suena él, y si la conexión vieja
    * revive antes de su `hola` (medido: Wi-Fi de vuelta) sonarían los dos.
+   * Una conexión que no da cuadros (`sin-cuadros`) además se cierra y se le dice al teléfono con `conexion` `closed`,
+   * que él ya trata como corte y reintenta (MaquinaSesion).
    */
   function vigilar() {
-    if (audio.callada) return;
+    if (callada()) return;
     var motivo = Vigia.motivo({
       sesion: audio.sesion, conexion: pc ? pc.connectionState : null, desconectadoDesde: vigia.desconectadoDesde,
-      canal: canal ? canal.readyState : null, ultimoLatido: vigia.ultimoLatido, emisorFuera: vigia.emisorFuera
+      canal: canal ? canal.readyState : null, ultimoLatido: vigia.ultimoLatido, emisorFuera: vigia.emisorFuera,
+      ofertaDesde: vigia.ofertaDesde, cuadros: sala.video
     }, ahora());
     if (motivo === null) return;
-    audio.callada = true;
-    audio.motivo = motivo;
     sucede({ t: 'vigia', motivo: motivo });
+    if (motivo === 'sin-cuadros') {
+      var of = ofDePc;
+      cerrar();
+      transporte.enviar({ t: 'conexion', estado: 'closed', of: of });
+    }
     if (audio.ctx) {
       detenerMusica();
       audio.enCurso.forEach(function (f) { try { f.stop(); } catch (e) { /* ya terminó */ } });
@@ -139,7 +148,7 @@
 
   function sonar(id) {
     var bufer = audio.ctx && audio.efectos.hasOwnProperty(id) ? audio.efectos[id] : null;
-    if (!bufer || audio.callada) return;
+    if (!bufer || callada()) return;
     var fuente = audio.ctx.createBufferSource();
     fuente.buffer = bufer;
     fuente.connect(audio.ctx.destination);
@@ -167,7 +176,7 @@
 
   function arrancarMusica() {
     var bufer = audio.musica !== null && audio.musicas.hasOwnProperty(audio.musica) ? audio.musicas[audio.musica] : null;
-    if (!bufer || audio.fuente || audio.callada) return;
+    if (!bufer || audio.fuente || callada()) return;
     var t = audio.ctx.currentTime;
     audio.ganancia = audio.ctx.createGain();
     audio.ganancia.gain.setValueAtTime(0, t);
@@ -230,6 +239,7 @@
     previo = null;
     ultimaSeq = -1;
     vigia.desconectadoDesde = null;
+    vigia.ofertaDesde = null;
     video.srcObject = null;
     sucede({ t: 'cerrar' });
     ultimoEstado = '';
@@ -264,6 +274,8 @@
 
   function alCuadro(_ahora, meta) {
     programarCuadro();
+    // Con requestVideoFrameCallback (trae `meta`) la llamada misma es un cuadro presentado; sin él, que avance el video.
+    if (pc && !sala.video && (meta || (video.readyState >= 2 && video.currentTime > 0))) sucede({ t: 'cuadro', gen: sala.gen });
     if (!pc || !barras) return;
     var t = performance.now();
     var tope = canalAbierto() ? VISTOS_POR_SEGUNDO.canal : VISTOS_POR_SEGUNDO.senal;
@@ -298,6 +310,8 @@
     cerrar();
     var mia = new RTCPeerConnection({ iceServers: [] });
     pc = mia;
+    ofDePc = of;
+    vigia.ofertaDesde = ahora();
     // Lo que llega tarde de una conexión ya cerrada no toca la sala: Sala.suceso descarta otra generación.
     var gen = sala.gen;
     mia.ontrack = function (e) {
@@ -307,7 +321,6 @@
       if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0;
       video.srcObject = e.streams[0] || new MediaStream([e.track]);
       var arranque = video.play();
-      sucede({ t: 'pista', gen: gen });
       if (arranque) arranque.catch(function (err) {
         sucede({ t: 'falloPlay', gen: gen, nombre: err && err.name, texto: String(err) });
         transporte.enviar({ t: 'error', m: 'play: ' + err });
@@ -360,8 +373,6 @@
     if (m.t === 'hola') {
       cerrar();
       ponerMusica(null);
-      audio.callada = false;
-      audio.motivo = null;
       barras = m.barras || null;
       sucede(m);
       transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback, codecs: codecsDeVideo() });
@@ -387,8 +398,6 @@
       sucede(m);
       ponerMusica(null);
       audio.sesion = false;
-      audio.callada = false;
-      audio.motivo = null;
       exponerAudio();
     }
   }
