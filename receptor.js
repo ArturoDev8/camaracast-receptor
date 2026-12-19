@@ -30,28 +30,66 @@
   // --- Sonido: efectos y música que pide el teléfono (`son`, `musica`); la tele cuenta si puede sonar (`audio`). ---
   var MUSICA_GANANCIA = 0.35;
   var RAMPA_S = 0.15;
+  // `callada`: la tele perdió al teléfono (vigia.js) y no suena aunque haya música pedida; `motivo` dice por qué.
   var audio = {
     ctx: null, efectos: {}, musicas: {}, cargados: 0, total: 0, sonados: {},
-    musica: null, fuente: null, ganancia: null, sesion: false
+    musica: null, fuente: null, ganancia: null, sesion: false, enCurso: [], callada: false, motivo: null
   };
+  // Lo que vigia.js necesita y no está en `pc`/`canal`.
+  var vigia = { desconectadoDesde: null, ultimoLatido: 0, emisorFuera: false };
+  var VIGILAR_CADA_MS = 250;
 
   function exponerAudio() {
     if (!DEV) return;
     window.audio = {
       estado: audio.ctx ? audio.ctx.state : 'sin-audio', cargados: audio.cargados, total: audio.total,
-      sonados: audio.sonados, musica: audio.musica
+      sonados: audio.sonados, musica: audio.musica, suena: audio.fuente !== null, callada: audio.callada,
+      motivo: audio.motivo
     };
   }
 
-  /** Solo con sesión abierta: antes del `hola` no hay a quién contarlo. */
+  /** Solo con sesión abierta: antes del `hola` no hay a quién contarlo. Callada cuenta como `ok: false`. */
   function informarAudio() {
     exponerAudio();
     if (!audio.sesion) return;
     var estado = audio.ctx ? audio.ctx.state : 'sin-audio';
     enviarControl({
-      t: 'audio', ok: estado === 'running' && audio.total > 0 && audio.cargados === audio.total,
+      t: 'audio', ok: estado === 'running' && audio.total > 0 && audio.cargados === audio.total && !audio.callada,
       estado: estado, cargados: audio.cargados, total: audio.total
     });
+  }
+
+  /** Cualquier mensaje del teléfono, por la señal o por el canal. */
+  function latido() {
+    vigia.ultimoLatido = Date.now();
+    vigia.emisorFuera = false;
+  }
+
+  /**
+   * Calla la música y los efectos en curso si se perdió al teléfono (y le dice `audio` con `ok: false` por si aún lo
+   * oye). Solo el `hola` (o `adios`) la deja sonar otra vez: el teléfono cortado ya suena él, y si la conexión vieja
+   * revive antes de su `hola` (medido: Wi-Fi de vuelta) sonarían los dos.
+   */
+  function vigilar() {
+    if (audio.callada) return;
+    var motivo = Vigia.motivo({
+      sesion: audio.sesion, conexion: pc ? pc.connectionState : null, desconectadoDesde: vigia.desconectadoDesde,
+      canal: canal ? canal.readyState : null, ultimoLatido: vigia.ultimoLatido, emisorFuera: vigia.emisorFuera
+    }, Date.now());
+    if (motivo === null) return;
+    audio.callada = true;
+    audio.motivo = motivo;
+    if (audio.ctx) {
+      detenerMusica();
+      audio.enCurso.forEach(function (f) { try { f.stop(); } catch (e) { /* ya terminó */ } });
+    }
+    audio.enCurso = [];
+    contar();
+  }
+
+  /** Con el teléfono perdido el envío puede fallar (Cast sin emisor); callar no depende de que llegue. */
+  function contar() {
+    try { informarAudio(); } catch (e) { exponerAudio(); }
   }
 
   function decodificar(datos) {
@@ -90,10 +128,15 @@
 
   function sonar(id) {
     var bufer = audio.ctx && audio.efectos.hasOwnProperty(id) ? audio.efectos[id] : null;
-    if (!bufer) return;
+    if (!bufer || audio.callada) return;
     var fuente = audio.ctx.createBufferSource();
     fuente.buffer = bufer;
     fuente.connect(audio.ctx.destination);
+    fuente.onended = function () {
+      var i = audio.enCurso.indexOf(fuente);
+      if (i >= 0) audio.enCurso.splice(i, 1);
+    };
+    audio.enCurso.push(fuente);
     fuente.start(0);
     audio.sonados[id] = (audio.sonados[id] || 0) + 1;
     exponerAudio();
@@ -113,7 +156,7 @@
 
   function arrancarMusica() {
     var bufer = audio.musica !== null && audio.musicas.hasOwnProperty(audio.musica) ? audio.musicas[audio.musica] : null;
-    if (!bufer || audio.fuente) return;
+    if (!bufer || audio.fuente || audio.callada) return;
     var t = audio.ctx.currentTime;
     audio.ganancia = audio.ctx.createGain();
     audio.ganancia.gain.setValueAtTime(0, t);
@@ -155,6 +198,7 @@
     descripcionPuesta = false;
     previo = null;
     ultimaSeq = -1;
+    vigia.desconectadoDesde = null;
     video.srcObject = null;
     aviso.style.display = 'flex';
     ultimoEstado = '';
@@ -232,12 +276,18 @@
       if (arranque) arranque.catch(function (err) { transporte.enviar({ t: 'error', m: 'play: ' + err }); });
     };
     mia.ondatachannel = function (e) {
-      canal = e.channel;
-      canal.onmessage = function (msg) { alControl(JSON.parse(msg.data)); };
+      var mio = e.channel;
+      canal = mio;
+      canal.onmessage = function (msg) { latido(); alControl(JSON.parse(msg.data)); };
+      canal.onclose = function () { if (canal === mio) vigilar(); };
     };
     mia.onicecandidate = function (e) { if (e.candidate) transporte.enviar({ t: 'ice', c: e.candidate.toJSON(), of: of }); };
     mia.onconnectionstatechange = function () {
-      if (pc === mia) transporte.enviar({ t: 'conexion', estado: mia.connectionState, of: of });
+      if (pc !== mia) return;
+      if (mia.connectionState !== 'disconnected') vigia.desconectadoDesde = null;
+      else if (vigia.desconectadoDesde === null) vigia.desconectadoDesde = Date.now();
+      vigilar();
+      transporte.enviar({ t: 'conexion', estado: mia.connectionState, of: of });
     };
     await mia.setRemoteDescription({ type: 'offer', sdp: sdp });
     if (pc !== mia) return;
@@ -266,9 +316,12 @@
   }
 
   function alMensaje(m) {
+    latido();
     if (m.t === 'hola') {
       cerrar();
       ponerMusica(null);
+      audio.callada = false;
+      audio.motivo = null;
       barras = m.barras || null;
       transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback, codecs: codecsDeVideo() });
       audio.sesion = true;
@@ -292,6 +345,9 @@
       cerrar();
       ponerMusica(null);
       audio.sesion = false;
+      audio.callada = false;
+      audio.motivo = null;
+      exponerAudio();
     }
   }
 
@@ -355,8 +411,12 @@
       emisor = e.senderId;
       alMensaje(JSON.parse(e.data));
     });
-    // Sin teléfonos conectados la tele vuelve a su pantalla.
-    ctx.addEventListener(marco.system.EventType.SENDER_DISCONNECTED, function () {
+    // Si se va el teléfono con el que habla, calla; sin teléfonos conectados la tele vuelve a su pantalla.
+    ctx.addEventListener(marco.system.EventType.SENDER_DISCONNECTED, function (e) {
+      if (e && e.senderId === emisor) {
+        vigia.emisorFuera = true;
+        vigilar();
+      }
       if (ctx.getSenders().length === 0) window.close();
     });
     return { enviar: function (m) { if (emisor) ctx.sendCustomMessage(ESPACIO, emisor, JSON.stringify(m)); } };
@@ -386,5 +446,6 @@
     transporte = DEV ? transporteDev() : await transporteCast();
     programarCuadro();
     setInterval(function () { informar().catch(function () {}); }, 2000);
+    setInterval(vigilar, VIGILAR_CADA_MS);
   })().catch(function (err) { aviso.textContent = 'Error: ' + err.message; });
 })();
