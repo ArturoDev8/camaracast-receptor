@@ -29,8 +29,9 @@
   var previo = null;
   var ultimoEstado = '';
   var ultimaLatencia = '';
-  // Lo que decide la pantalla (ver sala.js). `hola`: hubo `hola` y no `adios`; `video`: hay pista reproduciéndose.
-  var sala = { error: null, hola: false, video: false, tapado: false, idioma: Sala.idioma(IDIOMA_URL ? IDIOMA_URL[1] : undefined, navigator.language), pantalla: '' };
+  // Estado de la sala: solo lo cambia `sucede` con Sala.suceso (sala.js, probado); aquí solo se cablea y se pinta.
+  var sala = Sala.inicial(navigator.language, IDIOMA_URL ? IDIOMA_URL[1] : undefined);
+  var pantalla = '';
 
   // --- Sonido: efectos y música que pide el teléfono (`son`, `musica`); la tele cuenta si puede sonar (`audio`). ---
   var MUSICA_GANANCIA = 0.35;
@@ -88,7 +89,7 @@
     if (motivo === null) return;
     audio.callada = true;
     audio.motivo = motivo;
-    pintarSala();
+    sucede({ t: 'vigia', motivo: motivo });
     if (audio.ctx) {
       detenerMusica();
       audio.enCurso.forEach(function (f) { try { f.stop(); } catch (e) { /* ya terminó */ } });
@@ -201,21 +202,24 @@
 
   function pintarDatos() { datos.textContent = [ultimoEstado, ultimaLatencia].filter(Boolean).join('\n'); }
 
-  /** Un solo lugar decide qué pantalla se ve (Sala.pantalla) y la pinta. */
+  function sucede(m) {
+    sala = Sala.suceso(sala, m);
+    pintarSala();
+  }
+
+  /** Pinta lo que decide Sala.ver. */
   function pintarSala() {
-    sala.pantalla = Sala.pantalla({
-      error: sala.error, hola: sala.hola, video: sala.video, conexion: pc ? pc.connectionState : null,
-      motivo: audio.callada ? audio.motivo : null, tapado: sala.tapado
-    });
-    document.body.setAttribute('data-sala', sala.pantalla);
-    var t = Sala.textos(sala.idioma);
+    var v = Sala.ver(sala);
+    pantalla = v.pantalla;
+    document.body.setAttribute('data-sala', v.pantalla);
+    var t = Sala.textos(v.idioma);
     var textos = document.querySelectorAll('[data-t]');
     for (var i = 0; i < textos.length; i++) textos[i].textContent = t[textos[i].getAttribute('data-t')];
     document.getElementById('marca').textContent = Sala.NOMBRE;
-    document.documentElement.lang = sala.idioma;
-    var frase = { reconectando: t.reconectando, conectando: t.conectando, espera: sala.hola ? t.elige : '' };
-    estado.textContent = frase[sala.pantalla] || '';
-    detalle.textContent = sala.error || '';
+    document.title = Sala.NOMBRE;
+    document.documentElement.lang = v.idioma;
+    estado.textContent = v.frase;
+    detalle.textContent = v.detalle;
   }
 
   function cerrar() {
@@ -227,8 +231,7 @@
     ultimaSeq = -1;
     vigia.desconectadoDesde = null;
     video.srcObject = null;
-    sala.video = false;
-    pintarSala();
+    sucede({ t: 'cerrar' });
     ultimoEstado = '';
     ultimaLatencia = '';
     pintarDatos();
@@ -286,7 +289,7 @@
       pintarDatos();
     } else if (m.t === 'son') sonar(m.id);
     else if (m.t === 'musica') ponerMusica(m.id);
-    else if (m.t === 'sala') { sala.tapado = m.on === true; pintarSala(); }
+    else if (m.t === 'sala') sucede(m);
   }
 
   // `of`: número de la oferta del teléfono; se repite en lo que contesta esta conexión para que el teléfono descarte lo
@@ -295,22 +298,23 @@
     cerrar();
     var mia = new RTCPeerConnection({ iceServers: [] });
     pc = mia;
+    // Lo que llega tarde de una conexión ya cerrada no toca la sala: Sala.suceso descarta otra generación.
+    var gen = sala.gen;
     mia.ontrack = function (e) {
+      if (pc !== mia) return;
       // Sin colchón: se prefiere perder un cuadro a retrasarlos todos.
       if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0;
       if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0;
       video.srcObject = e.streams[0] || new MediaStream([e.track]);
       var arranque = video.play();
-      sala.video = true;
-      pintarSala();
+      sucede({ t: 'pista', gen: gen });
       if (arranque) arranque.catch(function (err) {
-        sala.video = false;
-        sala.error = Sala.textos(sala.idioma).sinPlay + ': ' + err;
-        pintarSala();
+        sucede({ t: 'falloPlay', gen: gen, nombre: err && err.name, texto: String(err) });
         transporte.enviar({ t: 'error', m: 'play: ' + err });
       });
     };
     mia.ondatachannel = function (e) {
+      if (pc !== mia) return;
       var mio = e.channel;
       canal = mio;
       canal.onmessage = function (msg) { latido(); alControl(JSON.parse(msg.data)); };
@@ -322,7 +326,7 @@
       if (mia.connectionState !== 'disconnected') vigia.desconectadoDesde = null;
       else if (vigia.desconectadoDesde === null) vigia.desconectadoDesde = ahora();
       vigilar();
-      pintarSala();
+      sucede({ t: 'conexion', estado: mia.connectionState, gen: gen });
       transporte.enviar({ t: 'conexion', estado: mia.connectionState, of: of });
     };
     await mia.setRemoteDescription({ type: 'offer', sdp: sdp });
@@ -359,11 +363,7 @@
       audio.callada = false;
       audio.motivo = null;
       barras = m.barras || null;
-      sala.error = null;
-      sala.hola = true;
-      sala.tapado = m.sala === true;
-      sala.idioma = Sala.idioma(m.idioma, navigator.language);
-      pintarSala();
+      sucede(m);
       transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback, codecs: codecsDeVideo() });
       audio.sesion = true;
       informarAudio();
@@ -383,9 +383,8 @@
     } else if (m.t === 'lat') {
       alControl(m);
     } else if (m.t === 'adios') {
-      sala.hola = false;
-      sala.tapado = false;
       cerrar();
+      sucede(m);
       ponerMusica(null);
       audio.sesion = false;
       audio.callada = false;
@@ -410,7 +409,7 @@
     }
     var m = {
       t: 'estado',
-      sala: sala.pantalla,
+      sala: pantalla,
       fps: v.framesPerSecond || 0,
       w: v.frameWidth || 0,
       h: v.frameHeight || 0,
@@ -487,17 +486,13 @@
 
   (async function () {
     pintarSala();
-    if (typeof RTCPeerConnection === 'undefined') {
-      sala.error = Sala.textos(sala.idioma).sinRtc;
-      pintarSala();
-    }
+    if (typeof RTCPeerConnection === 'undefined') sucede({ t: 'sinRtc' });
     cargarAudio();
     transporte = DEV ? transporteDev() : await transporteCast();
     programarCuadro();
     setInterval(function () { informar().catch(function () {}); }, 2000);
     setInterval(vigilar, VIGILAR_CADA_MS);
   })().catch(function (err) {
-    sala.error = Sala.textos(sala.idioma).sinCast + ': ' + err.message;
-    pintarSala();
+    sucede({ t: 'sinCast', texto: err.message });
   });
 })();

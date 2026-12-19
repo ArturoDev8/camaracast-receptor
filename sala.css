@@ -39,7 +39,8 @@ body[data-sala='reconectando'] #forma-coral, body[data-sala='reconectando'] #for
 h1 { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: calc(80 * var(--px)); line-height: 1.02; }
 #estado { margin: calc(40 * var(--px)) 0 0; font-size: calc(36 * var(--px)); display: flex; align-items: center; gap: calc(24 * var(--px)); }
 #estado:empty { display: none; }
-#estado::before { content: ''; flex: none; box-sizing: border-box; width: calc(40 * var(--px)); height: calc(40 * var(--px)); border-radius: 50%; border: calc(6 * var(--px)) solid var(--mango); border-top-color: transparent; animation: gira 1.2s linear infinite; }
+/* El anillo de carga solo mientras se espera; «Elige un juego» pide una acción. */
+body[data-sala='conectando'] #estado::before, body[data-sala='reconectando'] #estado::before { content: ''; flex: none; box-sizing: border-box; width: calc(40 * var(--px)); height: calc(40 * var(--px)); border-radius: 50%; border: calc(6 * var(--px)) solid var(--mango); border-top-color: transparent; animation: gira 1.2s linear infinite; }
 @keyframes gira { to { transform: rotate(360deg); } }
 
 #tarjeta { position: absolute; right: 0; top: calc(100 * var(--px)); width: calc(500 * var(--px)); box-sizing: border-box; padding: calc(32 * var(--px)); background: var(--superficie); border-radius: calc(28 * var(--px)); }

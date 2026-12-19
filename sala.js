@@ -46,6 +46,70 @@
       var h = f(deHola);
       if (h === 'es' || h === 'en') return h;
       return f(deNavegador) === 'en' ? 'en' : 'es';
+    },
+
+    /**
+     * Estado de la sala antes de cualquier mensaje. `error`/`fijo`: `{clave, texto}` (clave de TEXTOS); `fijo` no lo
+     * borra ningún `hola` (tele sin WebRTC). `gen`: generación de la conexión; sube en cada `cerrar`, y los sucesos de
+     * una conexión (`conexion`, `pista`, `falloPlay`) traen la suya para descartar los que llegan tarde de una vieja.
+     */
+    inicial: function (navegador, idiomaUrl) {
+      return {
+        error: null, fijo: null, hola: false, video: false, tapado: false, conexion: null, motivo: null, gen: 0,
+        navegador: navegador, idioma: Sala.idioma(idiomaUrl, navegador)
+      };
+    },
+
+    /** Devuelve el estado nuevo tras el suceso `m` (un mensaje del teléfono o algo que pasó en la tele); no toca `s`. */
+    suceso: function (s, m) {
+      var n = {};
+      for (var k in s) if (s.hasOwnProperty(k)) n[k] = s[k];
+      var vigente = m.gen === s.gen;
+      if (m.t === 'hola') {
+        n.hola = true;
+        n.tapado = m.sala === true;
+        n.idioma = Sala.idioma(m.idioma, s.navegador);
+        n.error = null;
+        n.motivo = null;
+      } else if (m.t === 'sala') n.tapado = m.on === true;
+      else if (m.t === 'adios') {
+        n.hola = false;
+        n.tapado = false;
+        n.motivo = null;
+      } else if (m.t === 'cerrar') {
+        n.gen = s.gen + 1;
+        n.video = false;
+        n.conexion = null;
+      } else if (m.t === 'conexion') {
+        if (vigente) n.conexion = m.estado;
+      } else if (m.t === 'pista') {
+        if (vigente) n.video = true;
+      } else if (m.t === 'falloPlay') {
+        // AbortError: otra carga (oferta u `hola` nuevos) interrumpió ese play(); no es un fallo de la tele.
+        if (vigente && m.nombre !== 'AbortError') {
+          n.video = false;
+          n.error = { clave: 'sinPlay', texto: m.texto };
+        }
+      } else if (m.t === 'vigia') n.motivo = m.motivo;
+      else if (m.t === 'sinRtc') n.fijo = { clave: 'sinRtc', texto: '' };
+      else if (m.t === 'sinCast') n.error = { clave: 'sinCast', texto: m.texto };
+      return n;
+    },
+
+    /** Lo que se pinta: pantalla, frase bajo el titular, detalle del error e idioma. */
+    ver: function (s) {
+      var t = Sala.textos(s.idioma);
+      var falla = s.fijo || s.error;
+      var pantalla = Sala.pantalla({
+        error: falla ? 'si' : null, hola: s.hola, video: s.video, conexion: s.conexion, motivo: s.motivo, tapado: s.tapado
+      });
+      var frase = { reconectando: t.reconectando, conectando: t.conectando, espera: s.hola ? t.elige : '' };
+      return {
+        pantalla: pantalla,
+        frase: frase[pantalla] || '',
+        detalle: falla ? t[falla.clave] + (falla.texto ? ': ' + falla.texto : '') : '',
+        idioma: s.idioma
+      };
     }
   };
   if (typeof module === 'object' && module.exports) module.exports = Sala;
