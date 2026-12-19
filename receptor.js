@@ -38,6 +38,10 @@
   // Lo que vigia.js necesita y no está en `pc`/`canal`.
   var vigia = { desconectadoDesde: null, ultimoLatido: 0, emisorFuera: false };
   var VIGILAR_CADA_MS = 250;
+  /** Reloj monótono del vigía: un salto del reloj de la tele (NTP) no debe callarla en falso. */
+  function ahora() {
+    return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  }
 
   function exponerAudio() {
     if (!DEV) return;
@@ -61,7 +65,7 @@
 
   /** Cualquier mensaje del teléfono, por la señal o por el canal. */
   function latido() {
-    vigia.ultimoLatido = Date.now();
+    vigia.ultimoLatido = ahora();
     vigia.emisorFuera = false;
   }
 
@@ -75,7 +79,7 @@
     var motivo = Vigia.motivo({
       sesion: audio.sesion, conexion: pc ? pc.connectionState : null, desconectadoDesde: vigia.desconectadoDesde,
       canal: canal ? canal.readyState : null, ultimoLatido: vigia.ultimoLatido, emisorFuera: vigia.emisorFuera
-    }, Date.now());
+    }, ahora());
     if (motivo === null) return;
     audio.callada = true;
     audio.motivo = motivo;
@@ -285,7 +289,7 @@
     mia.onconnectionstatechange = function () {
       if (pc !== mia) return;
       if (mia.connectionState !== 'disconnected') vigia.desconectadoDesde = null;
-      else if (vigia.desconectadoDesde === null) vigia.desconectadoDesde = Date.now();
+      else if (vigia.desconectadoDesde === null) vigia.desconectadoDesde = ahora();
       vigilar();
       transporte.enviar({ t: 'conexion', estado: mia.connectionState, of: of });
     };
