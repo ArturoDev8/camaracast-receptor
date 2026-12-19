@@ -3,16 +3,39 @@
 <head>
 <meta charset="utf-8">
 <title>CámaraCast</title>
+<link rel="stylesheet" href="sala.css?v=4">
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: sans-serif; color: #fff; }
-  #video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
-  #aviso { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 4vw; }
+  #datos:empty { display: none; }
   #datos { position: absolute; right: 1vw; bottom: 1vw; font: 1.5vw monospace; background: rgba(0, 0, 0, .55); padding: .4vw .8vw; white-space: pre; }
 </style>
 </head>
-<body>
+<body data-sala="espera">
 <video id="video" autoplay muted playsinline></video>
-<div id="aviso">Esperando al teléfono…</div>
+<div id="sala">
+  <div id="forma-coral"></div>
+  <div id="forma-mango"></div>
+  <div id="bloque">
+    <div id="marca"></div>
+    <div id="portada">
+      <h1 data-t="titular"></h1>
+      <p id="estado"></p>
+    </div>
+    <div id="tarjeta">
+      <h2 data-t="mientras"></h2>
+      <ol>
+        <li><span class="n">1</span><span data-t="paso1"></span></li>
+        <li><span class="n">2</span><span data-t="paso2"></span></li>
+        <li><span class="n">3</span><span data-t="paso3"></span></li>
+      </ol>
+    </div>
+    <div id="falla">
+      <h2 data-t="errorTitulo"></h2>
+      <p data-t="errorAyuda"></p>
+      <p id="detalle"></p>
+    </div>
+    <p id="privacidad" data-t="privacidad"></p>
+  </div>
+</div>
 <div id="datos"></div>
 <script src="vigia.js?v=4"></script>
 <script src="sala.js?v=4"></script>

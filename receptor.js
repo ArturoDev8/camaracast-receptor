@@ -12,7 +12,8 @@
   var VISTOS_POR_SEGUNDO = { canal: 10, senal: 5 };
 
   var video = document.getElementById('video');
-  var aviso = document.getElementById('aviso');
+  var estado = document.getElementById('estado');
+  var detalle = document.getElementById('detalle');
   var datos = document.getElementById('datos');
   var lienzo = document.createElement('canvas');
   var pincel = lienzo.getContext('2d', { willReadFrequently: true });
@@ -208,9 +209,13 @@
     });
     document.body.setAttribute('data-sala', sala.pantalla);
     var t = Sala.textos(sala.idioma);
-    var frase = { error: sala.error, reconectando: t.reconectando, conectando: t.conectando, espera: sala.hola ? t.elige : t.titular };
-    aviso.textContent = frase[sala.pantalla] || '';
-    aviso.style.display = sala.pantalla === 'video' ? 'none' : 'flex';
+    var textos = document.querySelectorAll('[data-t]');
+    for (var i = 0; i < textos.length; i++) textos[i].textContent = t[textos[i].getAttribute('data-t')];
+    document.getElementById('marca').textContent = Sala.NOMBRE;
+    document.documentElement.lang = sala.idioma;
+    var frase = { reconectando: t.reconectando, conectando: t.conectando, espera: sala.hola ? t.elige : '' };
+    estado.textContent = frase[sala.pantalla] || '';
+    detalle.textContent = sala.error || '';
   }
 
   function cerrar() {
@@ -300,7 +305,7 @@
       pintarSala();
       if (arranque) arranque.catch(function (err) {
         sala.video = false;
-        sala.error = Sala.textos(sala.idioma).sinPlay + ' (' + err + ')';
+        sala.error = Sala.textos(sala.idioma).sinPlay + ': ' + err;
         pintarSala();
         transporte.enviar({ t: 'error', m: 'play: ' + err });
       });
@@ -481,6 +486,7 @@
   }
 
   (async function () {
+    pintarSala();
     if (typeof RTCPeerConnection === 'undefined') {
       sala.error = Sala.textos(sala.idioma).sinRtc;
       pintarSala();
@@ -491,7 +497,7 @@
     setInterval(function () { informar().catch(function () {}); }, 2000);
     setInterval(vigilar, VIGILAR_CADA_MS);
   })().catch(function (err) {
-    sala.error = Sala.textos(sala.idioma).sinCast + ' (' + err.message + ')';
+    sala.error = Sala.textos(sala.idioma).sinCast + ': ' + err.message;
     pintarSala();
   });
 })();

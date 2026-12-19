@@ -1,0 +1,67 @@
+/* Sala de espera de la tele. Medidas en píxeles del diseño de 1280 de ancho: calc(N * var(--px)). Nada de texto menor de 28. */
+@font-face { font-family: 'Bricolage Grotesque'; src: url('fuentes/bricolage_grotesque.ttf') format('truetype'); font-weight: 200 800; }
+@font-face { font-family: 'DM Sans'; src: url('fuentes/dm_sans.ttf') format('truetype'); font-weight: 100 1000; }
+
+:root {
+  --px: calc(100vw / 1280);
+  --fondo: #15122B;
+  --superficie: #211C40;
+  --superficie-alta: #2C2654;
+  --linea: #3A3368;
+  --coral: #FF5A3C;
+  --menta: #2EE6C8;
+  --mango: #FFC42E;
+  --texto: #F6F3FF;
+  --texto-suave: #B9B3D9;
+  --error: #FF3B6B;
+}
+
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: 'DM Sans', sans-serif; color: var(--texto); }
+#video { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+
+#sala { position: absolute; inset: 0; background: var(--fondo); overflow: hidden; }
+body[data-sala='video'] #sala { display: none; }
+body[data-sala='reconectando'] #sala { background: rgba(21, 18, 43, .78); }
+
+#forma-coral { position: absolute; right: calc(-120 * var(--px)); top: calc(-300 * var(--px)); width: calc(640 * var(--px)); height: calc(640 * var(--px)); border-radius: 50%; background: var(--coral); }
+#forma-mango { position: absolute; right: calc(60 * var(--px)); bottom: calc(-200 * var(--px)); width: calc(90 * var(--px)); height: calc(520 * var(--px)); background: var(--mango); transform: rotate(30deg); transform-origin: bottom right; }
+body[data-sala='reconectando'] #forma-coral, body[data-sala='reconectando'] #forma-mango { display: none; }
+
+/* Una imagen quieta se queda marcada en una OLED: el bloque se desplaza unos píxeles en un ciclo lento. */
+#bloque { position: absolute; inset: 5vh 5vw; animation: deriva 120s ease-in-out infinite; }
+@keyframes deriva {
+  0%, 100% { transform: translate(calc(-8 * var(--px)), calc(-6 * var(--px))); }
+  50% { transform: translate(calc(8 * var(--px)), calc(6 * var(--px))); }
+}
+
+#marca { font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: calc(48 * var(--px)); }
+#portada { position: absolute; left: 0; top: calc(100 * var(--px)); width: calc(640 * var(--px)); }
+h1 { margin: 0; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: calc(80 * var(--px)); line-height: 1.02; }
+#estado { margin: calc(40 * var(--px)) 0 0; font-size: calc(36 * var(--px)); display: flex; align-items: center; gap: calc(24 * var(--px)); }
+#estado:empty { display: none; }
+#estado::before { content: ''; flex: none; box-sizing: border-box; width: calc(40 * var(--px)); height: calc(40 * var(--px)); border-radius: 50%; border: calc(6 * var(--px)) solid var(--mango); border-top-color: transparent; animation: gira 1.2s linear infinite; }
+@keyframes gira { to { transform: rotate(360deg); } }
+
+#tarjeta { position: absolute; right: 0; top: calc(100 * var(--px)); width: calc(500 * var(--px)); box-sizing: border-box; padding: calc(32 * var(--px)); background: var(--superficie); border-radius: calc(28 * var(--px)); }
+h2 { margin: 0 0 calc(20 * var(--px)); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: calc(40 * var(--px)); }
+ol { list-style: none; margin: 0; padding: 0; }
+li { display: flex; align-items: center; gap: calc(20 * var(--px)); margin-top: calc(16 * var(--px)); font-size: calc(30 * var(--px)); line-height: 1.2; }
+.n { flex: none; width: calc(44 * var(--px)); height: calc(44 * var(--px)); border-radius: 50%; background: var(--mango); color: var(--fondo); text-align: center; line-height: calc(44 * var(--px)); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: calc(28 * var(--px)); }
+
+#privacidad { position: absolute; left: 0; bottom: 0; margin: 0; font-size: calc(28 * var(--px)); color: var(--texto-suave); }
+
+#falla { display: none; position: absolute; left: 0; top: calc(100 * var(--px)); width: calc(760 * var(--px)); }
+#falla h2 { color: var(--error); font-size: calc(64 * var(--px)); }
+#falla p { margin: 0 0 calc(24 * var(--px)); font-size: calc(36 * var(--px)); }
+#falla #detalle { font-size: calc(28 * var(--px)); color: var(--texto-suave); word-break: break-word; }
+
+body[data-sala='error'] #falla { display: block; }
+body[data-sala='error'] #portada, body[data-sala='error'] #tarjeta { display: none; }
+
+/* Con el teléfono perdido: solo «Buscando al teléfono…» sobre el último cuadro. */
+body[data-sala='reconectando'] #marca, body[data-sala='reconectando'] #tarjeta, body[data-sala='reconectando'] #privacidad, body[data-sala='reconectando'] h1 { display: none; }
+body[data-sala='reconectando'] #portada { left: 0; right: 0; top: 50%; width: auto; transform: translateY(-50%); }
+body[data-sala='reconectando'] #estado { justify-content: center; margin: 0; font-size: calc(56 * var(--px)); }
+
+/* Con el teléfono ya conectado: lo que sigue es elegir juego; las instrucciones de colocación sobran. */
+body[data-sala='conectando'] #tarjeta { display: none; }
