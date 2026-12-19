@@ -7,6 +7,8 @@
   var VERSION = 1;
   var CAF = 'https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js';
   var DEV = /[?&]dev\b/.test(location.search);
+  // ?idioma=en|es fuerza el idioma de la sala de espera (pruebas); un `hola.idioma` lo sustituye.
+  var IDIOMA_URL = /[?&]idioma=([a-z]{2})/.exec(location.search);
   var VISTOS_POR_SEGUNDO = { canal: 10, senal: 5 };
 
   var video = document.getElementById('video');
@@ -26,6 +28,8 @@
   var previo = null;
   var ultimoEstado = '';
   var ultimaLatencia = '';
+  // Lo que decide la pantalla (ver sala.js). `hola`: hubo `hola` y no `adios`; `video`: hay pista reproduciéndose.
+  var sala = { error: null, hola: false, video: false, tapado: false, idioma: Sala.idioma(IDIOMA_URL ? IDIOMA_URL[1] : undefined, navigator.language), pantalla: '' };
 
   // --- Sonido: efectos y música que pide el teléfono (`son`, `musica`); la tele cuenta si puede sonar (`audio`). ---
   var MUSICA_GANANCIA = 0.35;
@@ -83,6 +87,7 @@
     if (motivo === null) return;
     audio.callada = true;
     audio.motivo = motivo;
+    pintarSala();
     if (audio.ctx) {
       detenerMusica();
       audio.enCurso.forEach(function (f) { try { f.stop(); } catch (e) { /* ya terminó */ } });
@@ -195,6 +200,19 @@
 
   function pintarDatos() { datos.textContent = [ultimoEstado, ultimaLatencia].filter(Boolean).join('\n'); }
 
+  /** Un solo lugar decide qué pantalla se ve (Sala.pantalla) y la pinta. */
+  function pintarSala() {
+    sala.pantalla = Sala.pantalla({
+      error: sala.error, hola: sala.hola, video: sala.video, conexion: pc ? pc.connectionState : null,
+      motivo: audio.callada ? audio.motivo : null, tapado: sala.tapado
+    });
+    document.body.setAttribute('data-sala', sala.pantalla);
+    var t = Sala.textos(sala.idioma);
+    var frase = { error: sala.error, reconectando: t.reconectando, conectando: t.conectando, espera: sala.hola ? t.elige : t.titular };
+    aviso.textContent = frase[sala.pantalla] || '';
+    aviso.style.display = sala.pantalla === 'video' ? 'none' : 'flex';
+  }
+
   function cerrar() {
     if (canal) { canal.onmessage = null; canal = null; }
     if (pc) { pc.close(); pc = null; }
@@ -204,7 +222,8 @@
     ultimaSeq = -1;
     vigia.desconectadoDesde = null;
     video.srcObject = null;
-    aviso.style.display = 'flex';
+    sala.video = false;
+    pintarSala();
     ultimoEstado = '';
     ultimaLatencia = '';
     pintarDatos();
@@ -262,6 +281,7 @@
       pintarDatos();
     } else if (m.t === 'son') sonar(m.id);
     else if (m.t === 'musica') ponerMusica(m.id);
+    else if (m.t === 'sala') { sala.tapado = m.on === true; pintarSala(); }
   }
 
   // `of`: número de la oferta del teléfono; se repite en lo que contesta esta conexión para que el teléfono descarte lo
@@ -275,9 +295,15 @@
       if ('jitterBufferTarget' in e.receiver) e.receiver.jitterBufferTarget = 0;
       if ('playoutDelayHint' in e.receiver) e.receiver.playoutDelayHint = 0;
       video.srcObject = e.streams[0] || new MediaStream([e.track]);
-      aviso.style.display = 'none';
       var arranque = video.play();
-      if (arranque) arranque.catch(function (err) { transporte.enviar({ t: 'error', m: 'play: ' + err }); });
+      sala.video = true;
+      pintarSala();
+      if (arranque) arranque.catch(function (err) {
+        sala.video = false;
+        sala.error = Sala.textos(sala.idioma).sinPlay + ' (' + err + ')';
+        pintarSala();
+        transporte.enviar({ t: 'error', m: 'play: ' + err });
+      });
     };
     mia.ondatachannel = function (e) {
       var mio = e.channel;
@@ -291,6 +317,7 @@
       if (mia.connectionState !== 'disconnected') vigia.desconectadoDesde = null;
       else if (vigia.desconectadoDesde === null) vigia.desconectadoDesde = ahora();
       vigilar();
+      pintarSala();
       transporte.enviar({ t: 'conexion', estado: mia.connectionState, of: of });
     };
     await mia.setRemoteDescription({ type: 'offer', sdp: sdp });
@@ -327,6 +354,11 @@
       audio.callada = false;
       audio.motivo = null;
       barras = m.barras || null;
+      sala.error = null;
+      sala.hola = true;
+      sala.tapado = m.sala === true;
+      sala.idioma = Sala.idioma(m.idioma, navigator.language);
+      pintarSala();
       transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback, codecs: codecsDeVideo() });
       audio.sesion = true;
       informarAudio();
@@ -334,7 +366,7 @@
         var reanudar = audio.ctx.resume();
         if (reanudar) reanudar.then(informarAudio, informarAudio);
       }
-    } else if (m.t === 'son' || m.t === 'musica') {
+    } else if (m.t === 'son' || m.t === 'musica' || m.t === 'sala') {
       alControl(m);
     } else if (m.t === 'oferta') {
       atenderOferta(m.sdp, m.of).catch(function (err) { transporte.enviar({ t: 'error', m: 'oferta: ' + err }); });
@@ -346,6 +378,8 @@
     } else if (m.t === 'lat') {
       alControl(m);
     } else if (m.t === 'adios') {
+      sala.hola = false;
+      sala.tapado = false;
       cerrar();
       ponerMusica(null);
       audio.sesion = false;
@@ -371,6 +405,7 @@
     }
     var m = {
       t: 'estado',
+      sala: sala.pantalla,
       fps: v.framesPerSecond || 0,
       w: v.frameWidth || 0,
       h: v.frameHeight || 0,
@@ -446,10 +481,17 @@
   }
 
   (async function () {
+    if (typeof RTCPeerConnection === 'undefined') {
+      sala.error = Sala.textos(sala.idioma).sinRtc;
+      pintarSala();
+    }
     cargarAudio();
     transporte = DEV ? transporteDev() : await transporteCast();
     programarCuadro();
     setInterval(function () { informar().catch(function () {}); }, 2000);
     setInterval(vigilar, VIGILAR_CADA_MS);
-  })().catch(function (err) { aviso.textContent = 'Error: ' + err.message; });
+  })().catch(function (err) {
+    sala.error = Sala.textos(sala.idioma).sinCast + ' (' + err.message + ')';
+    pintarSala();
+  });
 })();
