@@ -37,7 +37,8 @@
       if (!e.hola) return 'espera';
       if (e.motivo || (e.video && (e.conexion === 'disconnected' || e.conexion === 'failed'))) return 'reconectando';
       if (e.video) return e.tapado ? 'espera' : 'video';
-      return 'conectando';
+      // Tapada no se esperan cuadros (cámara apagada en los menús): con la conexión hecha basta.
+      return e.tapado && e.conexion === 'connected' ? 'espera' : 'conectando';
     },
 
     /** `deHola`: `hola.idioma`; `deNavegador`: `navigator.language`. Por defecto español. */

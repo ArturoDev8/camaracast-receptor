@@ -40,8 +40,9 @@
     ctx: null, efectos: {}, musicas: {}, cargados: 0, total: 0, sonados: {},
     musica: null, fuente: null, ganancia: null, sesion: false, enCurso: []
   };
-  // Lo que vigia.js necesita y no está en `pc`/`canal`/`sala`. `ofertaDesde`: cuándo se tomó la oferta de `pc`.
-  var vigia = { desconectadoDesde: null, ultimoLatido: 0, emisorFuera: false, ofertaDesde: null };
+  // Lo que vigia.js necesita y no está en `pc`/`canal`/`sala`. `ofertaDesde`: cuándo se tomó la oferta de `pc`;
+  // `destapadaDesde`: cuándo la sala pasó de tapada a destapada (el plazo sin cuadros cuenta desde lo último).
+  var vigia = { desconectadoDesde: null, ultimoLatido: 0, emisorFuera: false, ofertaDesde: null, destapadaDesde: null };
   // `of` de la oferta de `pc`, para lo que la tele cuenta de esa conexión fuera de sus eventos.
   var ofDePc;
   /** La tele perdió al teléfono (vigia.js) y no suena aunque haya música pedida; el motivo vive solo en `sala`. */
@@ -90,7 +91,7 @@
     var motivo = Vigia.motivo({
       sesion: audio.sesion, conexion: pc ? pc.connectionState : null, desconectadoDesde: vigia.desconectadoDesde,
       canal: canal ? canal.readyState : null, ultimoLatido: vigia.ultimoLatido, emisorFuera: vigia.emisorFuera,
-      ofertaDesde: vigia.ofertaDesde, cuadros: sala.video
+      ofertaDesde: vigia.ofertaDesde, cuadros: sala.video, tapado: sala.tapado, destapadaDesde: vigia.destapadaDesde
     }, ahora());
     if (motivo === null) return;
     sucede({ t: 'vigia', motivo: motivo });
@@ -212,7 +213,9 @@
   function pintarDatos() { datos.textContent = [ultimoEstado, ultimaLatencia].filter(Boolean).join('\n'); }
 
   function sucede(m) {
+    var antes = sala.tapado;
     sala = Sala.suceso(sala, m);
+    if (antes && !sala.tapado) vigia.destapadaDesde = ahora();
     pintarSala();
   }
 
