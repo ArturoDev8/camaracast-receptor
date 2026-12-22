@@ -12,7 +12,7 @@
       sinPlay: 'La tele no pudo reproducir el video', sinCast: 'La tele no pudo iniciar el receptor', sinRtc: 'Esta tele no puede recibir video'
     },
     en: {
-      titular: 'Your living room is the stage', conectando: 'Connecting to your phone…', reconectando: 'Looking for your phone…',
+      titular: 'Your room is the stage', conectando: 'Connecting to your phone…', reconectando: 'Looking for your phone…',
       elige: 'Pick a game on your phone', mientras: 'Meanwhile',
       paso1: 'Rest the phone sideways under the TV.', paso2: 'Step back two meters.', paso3: 'Make sure we see you from head to toe.',
       privacidad: 'The video is not recorded and never leaves your Wi-Fi.', errorTitulo: 'Something went wrong',
