@@ -25,7 +25,7 @@
     /** Nombre provisional de la app: sale de aquí y de ningún otro lugar. */
     NOMBRE: 'CámaraCast',
 
-    textos: function (idioma) { return TEXTOS[idioma] || TEXTOS.es; },
+    textos: function (idioma) { return TEXTOS[idioma] || TEXTOS.en; },
 
     /**
      * `e`: `error` (string o null), `hola` (hubo `hola` y no `adios`), `video` (la conexión ya presentó un cuadro), `conexion`
@@ -41,12 +41,10 @@
       return e.tapado && e.conexion === 'connected' ? 'espera' : 'conectando';
     },
 
-    /** `deHola`: `hola.idioma`; `deNavegador`: `navigator.language`. Por defecto español. */
+    /** `deHola`: `hola.idioma`; `deNavegador`: `navigator.language`. Solo el español ve español; el resto, inglés. */
     idioma: function (deHola, deNavegador) {
       var f = function (s) { return typeof s === 'string' ? s.slice(0, 2).toLowerCase() : ''; };
-      var h = f(deHola);
-      if (h === 'es' || h === 'en') return h;
-      return f(deNavegador) === 'en' ? 'en' : 'es';
+      return (f(deHola) || f(deNavegador)) === 'es' ? 'es' : 'en';
     },
 
     /**
