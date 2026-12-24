@@ -23,7 +23,7 @@
 
   var Sala = {
     /** Nombre provisional de la app: sale de aquí y de ningún otro lugar. */
-    NOMBRE: 'CámaraCast',
+    NOMBRE: 'Manoteo',
 
     textos: function (idioma) { return TEXTOS[idioma] || TEXTOS.en; },
 
