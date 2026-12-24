@@ -66,3 +66,11 @@ body[data-sala='reconectando'] #estado { justify-content: center; margin: 0; fon
 
 /* Con el teléfono ya conectado: lo que sigue es elegir juego; las instrucciones de colocación sobran. */
 body[data-sala='conectando'] #tarjeta { display: none; }
+
+/* Visible y casi transparente: oculto del todo, la tele no lo cuenta como video y saca su protector. */
+#quieto { position: fixed; right: 5vw; top: 5vh; width: 1vh; height: 1vh; opacity: .02; pointer-events: none; z-index: 1; }
+
+/* Protector propio: negro y el nombre rebotando (protector.js). */
+#protector { position: fixed; inset: 0; background: #000; overflow: hidden; z-index: 8; }
+#protector[hidden] { display: none; }
+#rebote { position: absolute; left: 0; top: 0; white-space: nowrap; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: calc(120 * var(--px)); line-height: 1.1; will-change: transform; }

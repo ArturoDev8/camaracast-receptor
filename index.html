@@ -3,13 +3,17 @@
 <head>
 <meta charset="utf-8">
 <title></title>
-<link rel="stylesheet" href="sala.css?v=4">
+<link rel="stylesheet" href="sala.css?v=5">
 <style>
   #datos:empty { display: none; }
   #datos { position: absolute; right: 1vw; bottom: 1vw; font: 1.5vw monospace; background: rgba(0, 0, 0, .55); padding: .4vw .8vw; white-space: pre; }
 </style>
 </head>
 <body data-sala="espera">
+<!-- Con skipPlayersLoad, CAF toma este <audio> como su elemento de medios y deja en paz a los dos videos. -->
+<audio class="castMediaElement" hidden></audio>
+<!-- Video mudo en bucle: la tele no saca su protector mientras se reproduce. -->
+<video id="quieto" src="quieto.mp4" muted loop playsinline autoplay aria-hidden="true"></video>
 <video id="video" autoplay muted playsinline></video>
 <div id="sala">
   <div id="forma-coral"></div>
@@ -37,8 +41,10 @@
   </div>
 </div>
 <div id="datos"></div>
-<script src="vigia.js?v=4"></script>
-<script src="sala.js?v=4"></script>
-<script src="receptor.js?v=4"></script>
+<div id="protector" aria-hidden="true" hidden><span id="rebote"></span></div>
+<script src="vigia.js?v=5"></script>
+<script src="sala.js?v=5"></script>
+<script src="protector.js?v=5"></script>
+<script src="receptor.js?v=5"></script>
 </body>
 </html>

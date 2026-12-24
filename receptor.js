@@ -9,6 +9,9 @@
   var DEV = /[?&]dev\b/.test(location.search);
   // ?idioma=en|es fuerza el idioma de la sala de espera (pruebas); un `hola.idioma` lo sustituye.
   var IDIOMA_URL = /[?&]idioma=([a-z]{2})/.exec(location.search);
+  // ?dev&protector=5: el protector entra a los 5 s (pruebas en Chrome).
+  var PLAZO_URL = DEV ? /[?&]protector=(\d+)/.exec(location.search) : null;
+  var PLAZO_PROTECTOR = PLAZO_URL ? PLAZO_URL[1] * 1000 : Protector.MS;
   var VISTOS_POR_SEGUNDO = { canal: 10, senal: 5 };
 
   var video = document.getElementById('video');
@@ -32,6 +35,11 @@
   // Estado de la sala: solo lo cambia `sucede` con Sala.suceso (sala.js, probado); aquí solo se cablea y se pinta.
   var sala = Sala.inicial(navigator.language, IDIOMA_URL ? IDIOMA_URL[1] : undefined);
   var pantalla = '';
+
+  // --- Protector de pantalla (protector.js): `ultima` actividad, `raf` del rebote y `quieta` (el teléfono está en un menú
+  // sin mano levantada). `quieto.estado`: lo último que se le contó al teléfono. ---
+  var protector = { capa: document.getElementById('protector'), nombre: document.getElementById('rebote'), ultima: ahora(), raf: 0, quieta: false };
+  var quieto = { video: document.getElementById('quieto'), estado: '' };
 
   // --- Sonido: efectos y música que pide el teléfono (`son`, `musica`); la tele cuenta si puede sonar (`audio`). ---
   var MUSICA_GANANCIA = 0.35;
@@ -212,6 +220,55 @@
 
   function pintarDatos() { datos.textContent = [ultimoEstado, ultimaLatencia].filter(Boolean).join('\n'); }
 
+  /** Deja una línea en el registro del teléfono: en la tele no hay consola que mirar. */
+  function registrar(texto) {
+    try { transporte.enviar({ t: 'registro', m: texto }); } catch (e) { /* sin emisor no hay a quién contarlo */ }
+  }
+
+  function hayActividad() {
+    protector.ultima = ahora();
+    if (protector.capa.hidden) return;
+    protector.capa.hidden = true;
+    cancelAnimationFrame(protector.raf);
+    registrar('protector off');
+  }
+
+  function ponerProtector() {
+    var dpr = window.devicePixelRatio || 1;
+    var nombre = protector.nombre;
+    nombre.textContent = Sala.NOMBRE;
+    protector.capa.hidden = false;
+    var tam = { ancho: Math.ceil(nombre.offsetWidth * dpr), alto: Math.ceil(nombre.offsetHeight * dpr) };
+    var e = { x: Math.round(tam.ancho / 4), y: Math.round(tam.alto / 4), dx: 1, dy: 1 };
+    var color = 0;
+    function cuadro() {
+      e = Protector.rebotar(e, Protector.PASO_PX, { ancho: Math.round(innerWidth * dpr), alto: Math.round(innerHeight * dpr) }, tam);
+      if (e.choque) color++;
+      nombre.style.color = 'var(--' + Protector.color(color) + ')';
+      nombre.style.transform = 'translate3d(' + e.x / dpr + 'px, ' + e.y / dpr + 'px, 0)';
+      protector.raf = requestAnimationFrame(cuadro);
+    }
+    cuadro();
+    registrar('protector on');
+  }
+
+  /** El video quieto corre siempre, también con el del teléfono puesto; si la tele lo paró, se reintenta en la siguiente vuelta. */
+  function mantenerQuieto() {
+    if (!quieto.video.paused) return;
+    var p = quieto.video.play();
+    if (p && p.catch) p.catch(function () {});
+  }
+
+  function cadaSegundo() {
+    mantenerQuieto();
+    var estado = 'quieto ' + (quieto.video.paused ? 'parado' : 'reproduciendo') + ' err=' + (quieto.video.error ? quieto.video.error.code : 0);
+    if (audio.sesion && estado !== quieto.estado) {
+      quieto.estado = estado;
+      registrar(estado);
+    }
+    if (protector.capa.hidden && Protector.activo(pantalla, protector.quieta, protector.ultima, ahora(), PLAZO_PROTECTOR)) ponerProtector();
+  }
+
   function sucede(m) {
     var antes = sala.tapado;
     sala = Sala.suceso(sala, m);
@@ -222,7 +279,10 @@
   /** Pinta lo que decide Sala.ver. */
   function pintarSala() {
     var v = Sala.ver(sala);
-    pantalla = v.pantalla;
+    if (v.pantalla !== pantalla) {
+      pantalla = v.pantalla;
+      hayActividad();
+    }
     document.body.setAttribute('data-sala', v.pantalla);
     var t = Sala.textos(v.idioma);
     var textos = document.querySelectorAll('[data-t]');
@@ -298,6 +358,7 @@
   }
 
   function alControl(m) {
+    if (Protector.cuenta(m.t)) hayActividad();
     if (m.t === 'ping') enviarControl({ t: 'pong', n: m.n });
     else if (m.t === 'lat') {
       ultimaLatencia = 'latencia p50 ' + m.p50 + ' ms  p95 ' + m.p95 + ' ms  (n=' + m.n + ', ' + m.via + ')';
@@ -305,6 +366,7 @@
     } else if (m.t === 'son') sonar(m.id);
     else if (m.t === 'musica') ponerMusica(m.id);
     else if (m.t === 'sala') sucede(m);
+    else if (m.t === 'quieta') protector.quieta = m.on === true;
   }
 
   // `of`: número de la oferta del teléfono; se repite en lo que contesta esta conexión para que el teléfono descarte lo
@@ -373,10 +435,12 @@
 
   function alMensaje(m) {
     latido();
+    if (Protector.cuenta(m.t)) hayActividad();
     if (m.t === 'hola') {
       cerrar();
       ponerMusica(null);
       barras = m.barras || null;
+      protector.quieta = m.quieta === true;
       sucede(m);
       transporte.enviar({ t: 'listo', v: VERSION, ua: navigator.userAgent, rvfc: !!video.requestVideoFrameCallback, codecs: codecsDeVideo() });
       audio.sesion = true;
@@ -385,7 +449,7 @@
         var reanudar = audio.ctx.resume();
         if (reanudar) reanudar.then(informarAudio, informarAudio);
       }
-    } else if (m.t === 'son' || m.t === 'musica' || m.t === 'sala') {
+    } else if (m.t === 'son' || m.t === 'musica' || m.t === 'sala' || m.t === 'quieta') {
       alControl(m);
     } else if (m.t === 'oferta') {
       atenderOferta(m.sdp, m.of).catch(function (err) { transporte.enviar({ t: 'error', m: 'oferta: ' + err }); });
@@ -504,6 +568,7 @@
     programarCuadro();
     setInterval(function () { informar().catch(function () {}); }, 2000);
     setInterval(vigilar, VIGILAR_CADA_MS);
+    setInterval(cadaSegundo, 1000);
   })().catch(function (err) {
     sucede({ t: 'sinCast', texto: err.message });
   });
